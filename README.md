@@ -42,6 +42,12 @@ Package {
 }
 ```
 
+In a project you already have, put those `grants` in your `package.blood`, or in `workspace.blood` if there is one, and run:
+
+```sh
+blood pkg add github:distortriver/telegram-bot.blood@v0.1.0 --name telegram --caps=.Clock,.Fs,.Net,.Process,.Random,.Scheduler
+```
+
 ## Your first bot
 
 Put this in `main.blood`:
