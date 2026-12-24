@@ -1,0 +1,61 @@
+namespace telegram
+
+const UPDATES: str = "/bot1:a/getUpdates"
+
+priv fn body(i: u64) -> str needs { http.ClientStubCtrl } {
+    if http.ClientStubCtrl.requests()[i].body is .Json(t) { t.clone() } else { "" }
+}
+
+test "a poller confirms what it gave before" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Test, std.Log.Null } {
+        http.ClientStubCtrl.on_post(UPDATES, 200, r#"{"ok":true,"result":[{"update_id":10,"x":1},{"update_id":11,"x":2}]}"#)
+        let p = Bot.new("1:a").poller(allowed: ["message"], wait_seconds: 5)
+        assert p.next()?.len() == 2
+        assert body(0) == r#"{"timeout":5,"allowed_updates":["message"]}"#
+        assert http.ClientStubCtrl.requests()[0].timeout.headers_ms > 5_000
+        let _ = p.next()?
+        assert body(1) == r#"{"offset":12,"timeout":5,"allowed_updates":["message"]}"#
+        p.confirm()?
+        assert body(2) == r#"{"offset":12,"limit":1,"timeout":0}"#
+    }
+}
+
+test "a poller waits out a fault and gives up on a wrong token" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Test, std.Log.Null, Flaky } {
+        let p = Bot.new("1:a").poller()
+        assert p.next()?.len() == 1
+        // 1 s after no answer, 2 s after a 502, 7 s because Telegram said so.
+        assert std.sys.Clock.now() == 10_000_000_000
+        assert (try p.next()) is .Err(.Api { code: 401, .. })
+        assert std.sys.Clock.now() == 10_000_000_000
+    }
+}
+
+/// Answers each call with the next of these, whatever it is.
+layer Flaky: http.Client needs { http.Client, http.ClientStubCtrl } {
+    let step: std.sync.Atomic<u64> = std.sync.Atomic.new(0)
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        http.ClientStubCtrl.clear_routes()
+        match step.fetch_add(1, .SeqCst) {
+            0 => {},
+            1 => http.ClientStubCtrl.on_post(UPDATES, 502, "oops"),
+            2 => http.ClientStubCtrl.on_post(UPDATES, 429, r#"{"ok":false,"error_code":429,"description":"x","parameters":{"retry_after":7}}"#),
+            3 => http.ClientStubCtrl.on_post(UPDATES, 200, r#"{"ok":true,"result":[{"update_id":1,"x":1}]}"#),
+            _ => http.ClientStubCtrl.on_post(UPDATES, 401, r#"{"ok":false,"error_code":401,"description":"Unauthorized"}"#),
+        }
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } { http.Client.read_body(mut handle, max_bytes)? }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> { http.Client.execute_all(reqs, max_in_flight) }
+}
+
+test "a webhook call needs the secret" {
+    let body = std.bytes.of_str(r#"{"update_id":1,"poll":{"id":"1"}}"#)
+    assert (try Update.from_webhook(body, .Some("s3"), "s3")) is .Ok(Update { update_id: 1, .. })
+    assert (try Update.from_webhook(body, .Some("s4"), "s3")) is .Err(.WrongSecret)
+    assert (try Update.from_webhook(body, .None, "s3")) is .Err(.WrongSecret)
+    assert (try Update.from_webhook(body, .Some(""), "")) is .Err(.WrongSecret)
+    assert (try Update.from_webhook(body, .None, "")) is .Err(.WrongSecret)
+    assert (try Update.from_webhook(std.bytes.of_str("[]"), .Some("s3"), "s3")) is .Err(.Malformed { .. })
+}

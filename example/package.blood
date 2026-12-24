@@ -1,0 +1,7 @@
+Package {
+    name: "echo_bot"
+    entry: "echo_bot.main"
+    deps: [
+        Dep { name: "telegram", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

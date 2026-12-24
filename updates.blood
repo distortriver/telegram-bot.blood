@@ -1,0 +1,104 @@
+/// Two ways to receive updates: ask for them with a [[Poller]], or let Telegram call your web
+/// server and read each call with [[Update.from_webhook]].
+namespace telegram
+
+/// Asks Telegram for updates and remembers which ones it has given you. Made by [[Bot.poller]].
+pub struct Poller {
+    priv bot: Bot,
+    priv allowed: Vec<str>,
+    priv wait_seconds: i64,
+    priv offset: i64 = 0,
+    priv failures: i64 = 0,
+}
+
+/// How a [[Poller]] asks.
+pub struct PollerOptions {
+    /// The kinds of updates to get, as [[UpdateKind.name]] gives them. Empty means what you asked
+    /// for last time, and at first everything but `chat_member`, `message_reaction` and
+    /// `message_reaction_count`.
+    pub allowed: Vec<str> = [],
+    /// How long Telegram holds a request when there is nothing new.
+    pub wait_seconds: i64 = 50,
+}
+
+/// Receives this bot's updates by long polling. Only one poller may run per bot, and none while
+/// a webhook is set.
+pub fn Bot.poller(b: Bot, options: PollerOptions = PollerOptions {}) -> Poller {
+    Poller {
+        bot: Bot { token: b.token.clone(), base_url: b.base_url.clone() },
+        allowed: options.allowed.clone(),
+        wait_seconds: options.wait_seconds,
+    }
+}
+
+/// The next updates, oldest first. Empty when nothing came for `wait_seconds`.
+///
+/// Calling it again tells Telegram that you are done with the updates it gave you before. If your
+/// program stops first, they come again when it restarts, so an update can come twice but is
+/// never lost.
+///
+/// When Telegram can't be reached or is overloaded, it logs a warning to `std.Log`, waits and
+/// tries again. It fails only when that can't help: the token is wrong, a webhook is set, or
+/// another poller runs for this bot.
+pub fn Poller.next(mut p: Poller) -> Vec<Update> needs { http.Client, std.sys.Clock, std.Log } fails { Error } {
+    loop {
+        match try p.ask(p.wait_seconds) {
+            .Ok(updates) => {
+                p.failures = 0
+                if updates.len() > 0 { p.offset = updates[updates.len() - 1].update_id + 1 }
+                break updates
+            },
+            .Err(e) => {
+                if !e.is_temporary() { fail e }
+                let delay = p.delay(e)
+                p.failures += 1
+                std.Log.warn("${e.describe()}. Trying again in $delay s.")
+                std.sys.Clock.sleep(std.time.seconds(delay))
+            },
+        }
+    }
+}
+
+/// Tells Telegram that you are done with the last updates, without taking new ones. Call it
+/// before you stop on purpose.
+pub fn Poller.confirm(p: Poller) needs { http.Client } fails { Error } {
+    if p.offset == 0 { return }
+    let _ = p.bot.get_updates(.{ offset: .Some(p.offset), limit: .Some(1), timeout: .Some(0) })?
+}
+
+priv fn Poller.ask(p: Poller, wait: i64) -> Vec<Update> needs { http.Client } fails { Error } {
+    p.bot.get_updates(.{
+        offset: if p.offset == 0 { .None } else { .Some(p.offset) },
+        timeout: .Some(wait),
+        allowed_updates: if p.allowed.is_empty() { .None } else { .Some(p.allowed.clone()) },
+    })?
+}
+
+/// 1, 2, 4 and so on up to 32 seconds, or as long as Telegram said.
+priv fn Poller.delay(p: Poller, e: Error) -> i64 {
+    if e is .Api { retry_after: .Some(s), .. } { return std.num.clamp(s, 1, 3600) }
+    let delay: u64 = 1 << std.num.min(p.failures, 5).to_u64()
+    delay.to_i64()
+}
+
+/// Why [[Update.from_webhook]] refused a call.
+@derive(std.Eq, std.Show)
+pub enum WebhookError {
+    /// It isn't from Telegram. Answer 401 or 403.
+    WrongSecret,
+    /// It has the secret but isn't an update. Answer 200, or Telegram sends it again.
+    Malformed { detail: str },
+}
+
+/// Reads an update that Telegram sent to your web server.
+///
+/// `secret` is the `secret_token` you gave to [[Bot.set_webhook]], and `header` is the
+/// `X-Telegram-Bot-Api-Secret-Token` header of the call. Anyone can call your server, so a call
+/// without the right secret is refused, and so is every call when `secret` is empty.
+///
+/// Answer with status 200 once you have handled the update. Telegram repeats a call that failed.
+pub fn Update.from_webhook(body: [u8], header: Option<str>, secret: str) -> Update fails { WebhookError } {
+    let given = header.clone() ?? ""
+    if secret.is_empty() || !std.crypto.ct_eq(given, secret) { fail .WrongSecret }
+    std.json.decode_bytes<Update>(body) catch { e => fail .Malformed { detail: e.format() } }
+}

@@ -1,0 +1,429 @@
+/// A client for the [Telegram Bot API](https://core.telegram.org/bots/api).
+///
+/// Make a [[Bot]] with its token and call the API's methods on it: `sendMessage` is
+/// [[Bot.send_message]], and so on. To receive updates, take them from [[Bot.poller]], or give
+/// what your web server gets to [[Update.from_webhook]].
+namespace telegram
+
+/// A bot, by its token. It holds no connection, so make as many as you like.
+pub struct Bot {
+    priv token: str,
+    priv base_url: str,
+}
+
+/// A bot with the token BotFather gave you. White space around it is dropped.
+///
+/// `base_url` is for your own [Bot API server](https://github.com/tdlib/telegram-bot-api) or for
+/// a test.
+pub fn Bot.new(token: str, base_url: str = "https://api.telegram.org") -> Bot {
+    let url = base_url.trim()
+    Bot { token: token.trim(), base_url: if url.ends_with("/") { url[0..url.len() - 1].clone() } else { url } }
+}
+
+/// Why a call failed. No text in it ever holds the bot's token.
+@derive(std.Eq, std.Show)
+pub enum Error {
+    /// Telegram answered with an error.
+    Api {
+        /// Like an HTTP status: 400 for a bad request, 403 when the user blocked the bot, 429 for too many calls.
+        code: i64,
+        description: str,
+        /// With 429: how many seconds to wait before the next call.
+        retry_after: Option<i64>,
+        /// The group became a supergroup, with this id.
+        migrate_to_chat_id: Option<i64>,
+    },
+    /// No answer came: no connection, a timeout, a failed TLS handshake.
+    Http { detail: str },
+    /// An answer came that isn't what the Bot API promises.
+    Decode { detail: str },
+}
+
+/// One line about the error, for a log.
+pub fn Error.describe(e: Error) -> str {
+    match e {
+        .Api { code, description, .. } => "Telegram error $code: $description",
+        .Http { detail } => "Telegram can't be reached: $detail",
+        .Decode { detail } => "Telegram sent an unexpected answer: $detail",
+    }
+}
+
+/// Whether the same call may work later: there was no answer, Telegram had a fault, or it asked
+/// to slow down. After [[Error.Http]] the call may still have reached Telegram, so repeating a
+/// `send_...` can send twice.
+pub fn Error.is_temporary(e: Error) -> bool {
+    match e {
+        .Api { code, .. } => code == 429 || code >= 500,
+        .Http { .. } => true,
+        .Decode { .. } => false,
+    }
+}
+
+/// A chat, by its id or, for a public channel, supergroup or bot, by its `@username`.
+@derive(std.Eq, std.Show)
+pub enum ChatId {
+    Id(i64),
+    Username(str),
+}
+
+impl std.Json for ChatId {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Id(v) => put(v, mut out, mut at),
+            .Username(v) => put(v, mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ChatId.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        if first(bytes, at) == '"' { return .Username(get<str>(bytes, mut at, depth)?) }
+        .Id(get<i64>(bytes, mut at, depth)?)
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail missing("ChatId") }
+}
+
+/// A file to send.
+pub enum InputFile {
+    /// One that is already on Telegram, by the `file_id` you got with it.
+    FileId(str),
+    /// One on the web, which Telegram downloads itself.
+    Url(str),
+    /// One you have. Make it with [[InputFile.upload]].
+    Upload(Upload),
+}
+
+/// The bytes of a file to send, made by [[InputFile.upload]].
+pub struct Upload {
+    priv id: u64,
+    priv name: str,
+    priv data: Vec<u8>,
+}
+
+/// A file made of these bytes. `name` is what people see and save it as.
+pub fn InputFile.upload(name: str, move data: Vec<u8>) -> InputFile {
+    .Upload(Upload { id: std.sync.next_unique_id(), name: name.clone(), data: move data })
+}
+
+impl std.Json for InputFile {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .FileId(v) => put(v, mut out, mut at),
+            .Url(v) => put(v, mut out, mut at),
+            .Upload(v) => put("attach://file${v.id}", mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { InputFile.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let text = get<str>(bytes, mut at, depth)?
+        if text.starts_with("http://") || text.starts_with("https://") { return .Url(text) }
+        .FileId(text)
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail missing("InputFile") }
+}
+
+/// The files somewhere in a value. Generated for every type that can hold one.
+priv trait Files {
+    fn put(x: Self, mut form: Form);
+}
+
+priv fn put_files<T: Files>(x: T, mut form: Form) { T.put(x, mut form) }
+
+impl Files for InputFile {
+    fn put(x: Self, mut form: Form) {
+        if x is .Upload(v) { form.file(v) }
+    }
+}
+
+impl<T: Files> Files for Option<T> {
+    fn put(x: Self, mut form: Form) {
+        if x is .Some(v) { T.put(v, mut form) }
+    }
+}
+
+impl<T: Files> Files for Vec<T> {
+    fn put(x: Self, mut form: Form) {
+        for v in x { T.put(v, mut form) }
+    }
+}
+
+impl<T: Files> Files for Boxed<T> {
+    fn put(x: Self, mut form: Form) { T.put(x.cell.view(), mut form) }
+}
+
+/// A `T` on the heap, for the fields where a type holds itself or would be very large.
+pub struct Boxed<T> { priv cell: Box<T> }
+
+pub fn Boxed.new<T>(move value: T) -> Boxed<T> { Boxed { cell: Box.new(move value) } }
+
+/// The value in it.
+pub fn Boxed.view<T>(b: Boxed<T>) -> view T from { b } { b.cell.view() }
+
+impl<T: std.Json> std.Json for Boxed<T> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { T.to_json(x.cell.view(), mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { Boxed.new(T.from_json(bytes, mut at)?) }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        // std.json allows 128 levels, which is fine for small types. A message takes kilobytes of
+        // stack at each level, so a large type counts for more than one.
+        Boxed.new(T.from_json_at(bytes, mut at, depth + std.mem.size_of<T>() / 512)?)
+    }
+    fn absent() -> Self fails { std.json.Bad } { Boxed.new(T.absent()?) }
+}
+
+/// A message that may be gone, or too old for the bot to see.
+pub enum MaybeInaccessibleMessage {
+    Message(Boxed<Message>),
+    Inaccessible(InaccessibleMessage),
+}
+
+impl std.Json for MaybeInaccessibleMessage {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Message(v) => Boxed<Message>.to_json(v, mut out, mut at),
+            .Inaccessible(v) => InaccessibleMessage.to_json(v, mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { MaybeInaccessibleMessage.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        // The Bot API tells them apart by the date, which is 0 for an inaccessible one.
+        if std.json.Cursor.new(bytes[at..]).i64_or("date", 0)? == 0 {
+            return .Inaccessible(InaccessibleMessage.from_json_at(bytes, mut at, depth)?)
+        }
+        .Message(Boxed<Message>.from_json_at(bytes, mut at, depth)?)
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail missing("MaybeInaccessibleMessage") }
+}
+
+/// What an `edit_...` method gives back.
+pub enum Edited {
+    /// The message as it is now.
+    Message(Boxed<Message>),
+    /// It was an inline or a business message, which Telegram doesn't send back.
+    Done,
+}
+
+impl std.Json for Edited {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Message(v) => Boxed<Message>.to_json(v, mut out, mut at),
+            .Done => put(true, mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { Edited.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        if first(bytes, at) == 't' {
+            let _ = get<bool>(bytes, mut at, depth)?
+            return .Done
+        }
+        .Message(Boxed<Message>.from_json_at(bytes, mut at, depth)?)
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail missing("Edited") }
+}
+
+/// Something that happened: a message, a pressed button, a new member.
+pub struct Update {
+    /// Goes up with each update of this bot.
+    pub update_id: i64,
+    pub kind: UpdateKind,
+}
+
+impl std.Json for Update {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        put_text(mut out, mut at, "{\"update_id\":")
+        put(x.update_id, mut out, mut at)
+        put_text(mut out, mut at, ",")
+        put(x.kind.name(), mut out, mut at)
+        put_text(mut out, mut at, ":")
+        put_update_kind(x.kind, mut out, mut at)
+        put_text(mut out, mut at, "}")
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { Update.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let _ = depth
+        let c = std.json.Cursor.new(bytes[at..])
+        let len = c.raw()?.len
+        let id = c.field("update_id")?.as_i64()?
+        let kind: Option<UpdateKind> = .None
+        while c.next_field()? is .Some(f) {
+            let name = std.text.from_utf8_slice(f.key_raw) ?? ""
+            if name == "update_id" { continue }
+            // One update in a shape we don't know must not hide the ones after it.
+            kind = .Some(update_kind(name, f.value) catch {
+                std.json.Bad { .. } => .Unknown { name, value: f.value.decode<std.json.Value>()? },
+            })
+        }
+        at = std.json.skip_ws(bytes, at) + len
+        Update { update_id: id, kind: kind ?? .Unknown { name: "", value: .Null } }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail missing("Update") }
+}
+
+// A built-in type can't be named before a dot, so these stand in for `str.to_json` and the like.
+priv fn put<T: std.Json>(x: T, mut out: [u8], mut at: u64) { T.to_json(x, mut out, mut at) }
+priv fn get<T: std.Json>(bytes: [u8], mut at: u64, depth: u64) -> T fails { std.json.Bad } { T.from_json_at(bytes, mut at, depth)? }
+
+priv fn put_text(mut out: [u8], mut at: u64, text: str) {
+    for i in 0..text.len() {
+        if at < out.len { out[at] = text.byte(i) }
+        at += 1
+    }
+}
+
+/// The first byte of the value at `at`, which tells its type, or 0 at the end.
+priv fn first(bytes: [u8], at: u64) -> u8 {
+    let i = std.json.skip_ws(bytes, at)
+    if i < bytes.len { bytes[i] } else { 0 }
+}
+
+/// The string under `key` in the object at `at`, or "" when there is none.
+priv fn tag_at(bytes: [u8], at: u64, key: str) -> str fails { std.json.Bad } {
+    if first(bytes, at) != '{' { return "" }
+    std.json.Cursor.new(bytes[at..]).opt_str(key)? ?? ""
+}
+
+priv fn missing(name: str) -> std.json.Bad { std.json.Bad { at: 0, expected: name.clone(), found: .Missing } }
+
+/// For the types a bot only sends, whose JSON doesn't say which one it is.
+priv fn send_only(name: str, at: u64) -> std.json.Bad { std.json.Bad { at, expected: "nothing: $name is only sent", found: .Other } }
+
+/// A `multipart/form-data` body.
+///
+/// It is filled in two passes over the same files. The first only hashes them, and the hash
+/// becomes the boundary. So nobody who picks a file or a caption can put the boundary in it and
+/// add fields of their own, such as another `chat_id`.
+priv struct Form {
+    hash: std.crypto.Sha256,
+    boundary: str = "",
+    body: std.bytes.Bytes = std.bytes.Bytes.new(),
+    size: u64 = 0,
+}
+
+priv fn Form.new(json: str) -> Form {
+    let form = Form { hash: std.crypto.Sha256.new() }
+    form.hash.update(json)
+    form
+}
+
+/// Ends the first pass.
+priv fn Form.start(mut f: Form) {
+    let hex = std.bytes.Bytes.new()
+    let sum = f.hash.finish()
+    for i in 0..16 { hex.push_hex(sum[i].to_u64(), 2, .Lower) }
+    f.boundary = "telegram-${hex.into_str_lossy()}"
+    f.body.reserve(f.size)
+}
+
+priv fn Form.file(mut f: Form, file: Upload) {
+    if f.boundary.is_empty() {
+        f.hash.update(file.name)
+        f.hash.update(file.data)
+        f.size += file.data.len() + file.name.len() + 256
+        return
+    }
+    let name = ""
+    for c in file.name.chars() {
+        // A quote or a line break would end the header.
+        if c < 32 || c == 127 || c == '"' || c == '\\' { name.push("_") } else { std.text.push_scalar(mut name, c) }
+    }
+    f.part("file${file.id}", "; filename=\"$name\"\r\nContent-Type: application/octet-stream", file.data)
+}
+
+priv fn Form.part(mut f: Form, name: str, more: str, data: [u8]) {
+    f.body.push_str("--${f.boundary}\r\nContent-Disposition: form-data; name=\"$name\"$more\r\n\r\n")
+    f.body.push_bytes(data)
+    f.body.push_str("\r\n")
+}
+
+/// `text` without the bot's token, which is in every URL.
+priv fn Bot.redact(b: Bot, text: str) -> str { if b.token.is_empty() { text.clone() } else { text.replace(b.token, "<token>") } }
+
+priv fn send(b: Bot, req: http.ClientRequest) -> http.ClientResponse needs { http.Client } fails { Error } {
+    http.Client.execute(req) catch { e => fail .Http { detail: b.redact(e.describe()) } }
+}
+
+priv fn Bot.post(b: Bot, method: str) -> http.ClientRequest {
+    // An answer with 100 updates can be large, and a bot that can't read it never gets past it.
+    http.ClientRequest.post("${b.base_url}/bot${b.token}/$method").with_max_response_bytes(64 * 1024 * 1024)
+}
+
+priv fn call(b: Bot, method: str, json: str) -> http.ClientResponse needs { http.Client } fails { Error } {
+    call_waiting(b, method, json, 0)?
+}
+
+/// A call to which Telegram may take `seconds` more to answer.
+priv fn call_waiting(b: Bot, method: str, json: str, seconds: i64) -> http.ClientResponse needs { http.Client } fails { Error } {
+    // Telegram answers a call that sends a URL only after it has downloaded it.
+    let wait = std.num.clamp(seconds, 0, 3600).to_u64() * 1000 + 60_000
+    let timeout = http.ClientTimeout { headers_ms: wait, idle_ms: wait, total_ms: wait + 30_000 }
+    send(b, b.post(method).with_json_body(json).with_timeout(timeout))?
+}
+
+/// A call that may carry files.
+priv fn call_form<P: std.Json + Files>(b: Bot, method: str, p: P) -> http.ClientResponse needs { http.Client } fails { Error } {
+    let json = std.json.encode(p)
+    let form = Form.new(json)
+    put_files(p, mut form)
+    if form.size == 0 { return call(b, method, json)? }
+    form.start()
+    put_files(p, mut form)
+    put_fields(json, mut form) catch { e => fail .Decode { detail: e.format() } }
+    form.body.push_str("--${form.boundary}--\r\n")
+    let kind = "multipart/form-data; boundary=${form.boundary}"
+    let timeout = http.ClientTimeout { headers_ms: 600_000, idle_ms: 600_000, total_ms: 1_200_000 }
+    let req = b.post(method).with_bytes_body(form.body.into_vec()).with_timeout(timeout)
+    send(b, req.with_header("Content-Type", kind) catch { _ => fail .Http { detail: "the content type isn't a valid header" } })?
+}
+
+/// Adds each parameter as a form field: a string as it is, anything else as JSON.
+priv fn put_fields(json: str, mut form: Form) fails { std.json.Bad } {
+    let c = std.json.Cursor.new(json)
+    while c.next_field()? is .Some(f) {
+        let name = std.text.from_utf8_slice(f.key_raw) ?? ""
+        if f.value.kind()? is .Str { form.part(name, "", f.value.as_str()?) } else { form.part(name, "", f.value.raw()?) }
+    }
+}
+
+/// The `result` in an answer, or the error it holds.
+priv fn result(b: Bot, r: http.ClientResponse) -> std.json.Cursor from { r } fails { Error } {
+    let c = std.json.Cursor.new(r.body)
+    let ok = c.bool_or("ok", false) catch {
+        e => {
+            // A proxy or a gateway answered, not Telegram.
+            if r.status != 200 { fail .Api { code: r.status.to_i64(), description: "HTTP ${r.status}", retry_after: .None, migrate_to_chat_id: .None } }
+            fail .Decode { detail: e.format() }
+        },
+    }
+    if !ok { fail b.api_error(c, r.status) catch { e => .Decode { detail: e.format() } } }
+    c.field("result") catch { e => fail .Decode { detail: e.format() } }
+}
+
+priv fn Bot.api_error(b: Bot, c: std.json.Cursor, status: u16) -> Error fails { std.json.Bad } {
+    let more = c.get_field("parameters")?
+    .Api {
+        code: c.i64_or("error_code", status.to_i64())?,
+        description: b.redact(c.opt_str("description")? ?? "no description"),
+        retry_after: if more is .Some(p) { p.opt_i64("retry_after")? } else { .None },
+        migrate_to_chat_id: if more is .Some(p) { p.opt_i64("migrate_to_chat_id")? } else { .None },
+    }
+}
+
+priv fn answer<T: std.Json>(b: Bot, r: http.ClientResponse) -> T fails { Error } {
+    let c = result(b, r)?
+    c.decode<T>() catch { e => fail .Decode { detail: e.format() } }
+}
+
+/// For the methods whose only good answer is `true`.
+priv fn done(b: Bot, r: http.ClientResponse) fails { Error } {
+    let _ = result(b, r)?
+}
+
+test "the boundary depends on every field and file" {
+    let boundary_of: Vec<str> = []
+    for json in ["{}", "{\"a\":1}"] {
+        for byte in 1..3 {
+            let form = Form.new(json)
+            form.file(Upload { id: 1, name: "n", data: [byte.to_u8()] })
+            form.start()
+            assert !boundary_of.contains(form.boundary)
+            boundary_of.push(form.boundary.clone())
+        }
+    }
+}

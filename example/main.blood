@@ -1,0 +1,70 @@
+/// A bot that repeats what you write, shows a button and tells the size of a file.
+///
+///     TELEGRAM_BOT_TOKEN=123:abc blood run echo_bot.main
+namespace echo_bot
+
+pub fn main() -> u8 {
+    provide { http.Client.Host, StderrLog } {
+        let token = std.sys.Env.var("TELEGRAM_BOT_TOKEN") ?? ""
+        if token.is_empty() {
+            std.sys.Stdio.eprintln("Set TELEGRAM_BOT_TOKEN to the token BotFather gave you.")
+            return 2
+        }
+        try {
+            run(telegram.Bot.new(token))?
+            0
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln(e.describe())
+                1
+            },
+        }
+    }
+}
+
+fn run(bot: telegram.Bot) needs { http.Client, std.sys.Clock, std.sys.Stdio, std.Log } fails { telegram.Error } {
+    let me = bot.get_me()?
+    let name = me.username.clone() ?? ""
+    std.sys.Stdio.eprintln("@$name is running")
+    let updates = bot.poller()
+    while true {
+        for update in updates.next()? {
+            // A failed answer, such as to someone who blocked the bot, must not stop the others.
+            handle(bot, name, update) catch { e => std.sys.Stdio.eprintln(e.describe()) }
+        }
+    }
+}
+
+fn handle(bot: telegram.Bot, name: str, update: telegram.Update) needs { http.Client } fails { telegram.Error } {
+    match update.kind {
+        .Message(m) => {
+            if m.command(name) is .Some(c) {
+                if c.name == "start" {
+                    let _ = bot.send_message(
+                        chat_id: .Some(.Id(m.chat.id)),
+                        text: "Hi, <b>${telegram.escape_html(m.chat.first_name.clone() ?? "all")}</b>! Write me something.",
+                        parse_mode: .Some("HTML"),
+                        reply_markup: .Some(.InlineKeyboard(.{ inline_keyboard: [[.{ text: "Press me", callback_data: .Some("pressed") }]] })),
+                    )?
+                }
+            } else if m.document is .Some(d) {
+                let data = bot.download(d.file_id)?
+                let _ = bot.reply(m, "${data.len()} bytes")?
+            } else if m.text is .Some(text) {
+                let _ = bot.reply(m, text)?
+            }
+        },
+        .CallbackQuery(q) => bot.answer_callback_query(callback_query_id: q.id.clone(), text: .Some("Thanks!"))?,
+        _ => {},
+    }
+}
+
+/// Prints the poller's warnings. The `log` package has fuller loggers.
+layer StderrLog: std.Log needs { std.sys.Stdio } {
+    fn enabled(_level: std.log.Level, _target: str) -> bool { true }
+    fn emit(_level: std.log.Level, _target: str, _ctx: Option<std.log.SpanContext>, msg: str, _fields: [std.log.Field]) { std.sys.Stdio.eprintln(msg) }
+    fn begin_span(_level: std.log.Level, _target: str, _parent: Option<std.log.SpanContext>, _name: str, _fields: [std.log.Field]) -> Option<std.log.SpanOpen> { .None }
+    fn end_span(move open: std.log.SpanOpen, _status: std.log.SpanStatus, _fields: [std.log.Field]) {
+        let _ = std.log.SpanOpen.into_parts(move open)
+    }
+}

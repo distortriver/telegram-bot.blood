@@ -1,0 +1,79 @@
+/// Shortcuts for what most bots do.
+namespace telegram
+
+/// Answers a message: a text in the same chat and topic, shown as a reply to it.
+pub fn Bot.reply(b: Bot, to: Message, text: str) -> Message needs { http.Client } fails { Error } {
+    b.send_message(.{
+        business_connection_id: to.business_connection_id.clone(),
+        chat_id: .Some(.Id(to.chat.id)),
+        message_thread_id: if to.is_topic_message ?? false { to.message_thread_id } else { .None },
+        text: text.clone(),
+        reply_parameters: .Some(Boxed.new(.{ message_id: .Some(to.message_id), allow_sending_without_reply: .Some(true) })),
+    })?
+}
+
+/// Downloads a file someone sent, by its `file_id`. Telegram gives bots files up to 20 MB.
+///
+/// Your own Bot API server in local mode puts files on its disk instead: there, call
+/// [[Bot.get_file]] and open the `file_path` it gives.
+pub fn Bot.download(b: Bot, file_id: str) -> Vec<u8> needs { http.Client } fails { Error } {
+    let file = b.get_file(.{ file_id: file_id.clone() })?
+    let .Some(path) = file.file_path else { fail .Decode { detail: "the file has no file_path" } }
+    let url = "${b.base_url}/file/bot${b.token}"
+    for part in path.split("/") {
+        url.push("/")
+        std.url.encode_component(mut url, part)
+    }
+    let timeout = http.ClientTimeout { total_ms: 600_000 }
+    let r = send(b, http.ClientRequest.get(url).with_timeout(timeout).with_max_response_bytes(64 * 1024 * 1024))?
+    if r.status != 200 {
+        let _ = result(b, r)?
+        fail .Decode { detail: "a file came with HTTP ${r.status}" }
+    }
+    r.body
+}
+
+/// A command such as `/start abc`, by [[Message.command]].
+@derive(std.Eq, std.Show)
+pub struct Command {
+    /// Without the slash and the bot's name, in lower case: `start`.
+    pub name: str,
+    /// What comes after it, without the white space around it: `abc`.
+    pub args: str,
+}
+
+/// The command this message starts with, if it does. In a group, commands can name a bot:
+/// `/start@my_bot`. One that names another bot than `username` isn't yours and gives `.None`.
+pub fn Message.command(m: Message, username: str) -> Option<Command> {
+    Command.parse(m.text.clone() ?? "", username)
+}
+
+/// [[Message.command]] for a text from elsewhere, such as a caption.
+pub fn Command.parse(text: str, username: str) -> Option<Command> {
+    if !text.starts_with("/") { return .None }
+    let end: u64 = 1
+    while end < text.len() && text.byte(end) > ' ' { end += 1 }
+    let at = text[1..end].find("@") ?? end - 1
+    if at == 0 { return .None }
+    if at < end - 1 {
+        let me = if username.starts_with("@") { username[1..username.len()] } else { username[0..username.len()] }
+        if !std.text.eq_ignore_ascii_case(text[at + 2..end], me) { return .None }
+    }
+    .Some(Command { name: std.text.lower(text[1..at + 1]), args: text[end..text.len()].trim() })
+}
+
+/// The part of `text` this entity covers, such as the address of a link. `text` is the message's
+/// `text`, or its `caption` for a caption's entity. Telegram counts in UTF-16 units, so
+/// `text[offset..]` would cut at the wrong place after the first emoji or non-Latin letter.
+pub fn MessageEntity.text(e: MessageEntity, text: str) -> str {
+    let units = std.utf16.utf8_to_utf16(text)
+    let from = std.num.clamp(e.offset, 0, units.len().to_i64())
+    let to = std.num.clamp(e.length, 0, units.len().to_i64() - from) + from
+    std.utf16.utf16_to_utf8_lossy(units.view_of()[from.to_u64()..to.to_u64()])
+}
+
+/// `text` for a message with `parse_mode: .Some("HTML")`, so that what is in it shows as it is.
+/// Use it for everything that comes from a user, also inside a quoted attribute.
+pub fn escape_html(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}

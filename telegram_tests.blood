@@ -1,0 +1,195 @@
+namespace telegram
+
+const TOKEN: str = "123456:SECRET-token_x"
+const ME: str = r#"{"ok":true,"result":{"id":7,"is_bot":true,"first_name":"B","username":"my_bot"}}"#
+const SENT: str = r#"{"ok":true,"result":{"message_id":5,"date":1700000000,"chat":{"id":42,"type":"private"},"text":"hi"}}"#
+
+priv fn path(method: str) -> str { "/bot$TOKEN/$method" }
+
+priv fn sent(i: u64) -> http.ClientRequest needs { http.ClientStubCtrl } { http.ClientStubCtrl.requests()[i].clone() }
+
+priv fn body_of(r: http.ClientRequest) -> str {
+    match r.body {
+        .Bytes(b) => std.text.from_utf8_slice(b) ?? "not text",
+        .Text(t) => t.clone(),
+        .Json(t) => t.clone(),
+        .Empty => "",
+    }
+}
+
+test "a call sends only what is set and reads the answer" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(path("sendMessage"), 200, SENT)
+        let m = Bot.new(" $TOKEN\n").send_message(chat_id: .Some(.Id(42)), text: "a \"b\" ё")?
+        assert m.message_id == 5
+        assert m.chat.kind == "private"
+        assert body_of(sent(0)) == r#"{"chat_id":42,"text":"a \"b\" ё"}"#
+    }
+}
+
+test "buttons and a public channel" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(path("sendMessage"), 200, SENT)
+        let _ = Bot.new(TOKEN).send_message(.{
+            chat_id: .Some(.Username("@news")),
+            text: "?",
+            reply_markup: .Some(.InlineKeyboard(.{ inline_keyboard: [[.{ text: "Yes", callback_data: .Some("y") }]] })),
+        })?
+        assert body_of(sent(0)) == r#"{"chat_id":"@news","text":"?","reply_markup":{"inline_keyboard":[[{"text":"Yes","callback_data":"y"}]]}}"#
+    }
+}
+
+test "errors from Telegram carry what to do next" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(path("getMe"), 429, r#"{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 9","parameters":{"retry_after":9}}"#)
+        let e = try Bot.new(TOKEN).get_me()
+        assert e is .Err(.Api { code: 429, retry_after: .Some(9), migrate_to_chat_id: .None, .. })
+        http.ClientStubCtrl.on_post(path("close"), 502, "<html>Bad Gateway</html>")
+        let e = try Bot.new(TOKEN).close()
+        assert e is .Err(.Api { code: 502, .. })
+    }
+}
+
+test "no error shows the token" {
+    provide { http.Client.Stub(.empty()) } {
+        // Nothing is registered, so the stub fails and names the URL.
+        let .Err(e) = try Bot.new(TOKEN).get_me() else {
+            std.test.fail_msg("the call must fail")
+            return
+        }
+        assert e is .Http { .. }
+        assert e.is_temporary()
+        assert !"$e".contains("SECRET")
+        assert !e.describe().contains("SECRET")
+        assert e.describe().contains("<token>")
+    }
+}
+
+test "a file goes as a form, and its text can't add a field" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(path("sendDocument"), 200, SENT)
+        let _ = Bot.new(TOKEN).send_document(.{
+            chat_id: .Some(.Id(42)),
+            document: InputFile.upload("a\"\r\nX: y.txt", std.bytes.of_str("DATA")),
+            caption: .Some("line 1\r\nline 2"),
+            disable_notification: .Some(true),
+        })?
+        let r = sent(0)
+        let kind = r.headers.get("Content-Type") ?? ""
+        assert kind.starts_with("multipart/form-data; boundary=telegram-")
+        let boundary: str = kind["multipart/form-data; boundary=".len()..kind.len()].clone()
+        let parts = body_of(r).split("--$boundary")
+        // Nothing before the first boundary, the file, four fields, and the end.
+        assert parts.len() == 7
+        let all = body_of(r)
+        assert all.contains("name=\"chat_id\"\r\n\r\n42\r\n")
+        assert all.contains("name=\"caption\"\r\n\r\nline 1\r\nline 2\r\n")
+        assert all.contains("name=\"disable_notification\"\r\n\r\ntrue\r\n")
+        assert all.contains("; filename=\"a___X: y.txt\"\r\nContent-Type: application/octet-stream\r\n\r\nDATA\r\n")
+        assert all.contains("name=\"document\"\r\n\r\nattach://file")
+        assert all.ends_with("--$boundary--\r\n")
+    }
+}
+
+test "files inside an album are found, and a file_id needs no form" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(path("sendMediaGroup"), 200, r#"{"ok":true,"result":[]}"#)
+        http.ClientStubCtrl.on_post(path("sendPhoto"), 200, SENT)
+        let bot = Bot.new(TOKEN)
+        let sent_album = bot.send_media_group(.{
+            chat_id: .Id(42),
+            media: [
+                .Photo(.{ media: InputFile.upload("1.jpg", [1, 2]) }),
+                .Video(.{ media: .FileId("abc"), thumbnail: .Some(InputFile.upload("t.jpg", [3])) }),
+            ],
+        })?
+        assert sent_album.is_empty()
+        let .Bytes(b) = sent(0).body else {
+            std.test.fail_msg("the album must be a form")
+            return
+        }
+        assert std.bytes.find(b, 0, b.len(), "filename=\"1.jpg\"") < b.len()
+        assert std.bytes.find(b, 0, b.len(), "filename=\"t.jpg\"") < b.len()
+        assert std.bytes.find(b, 0, b.len(), "\"media\":\"abc\"") < b.len()
+        let _ = bot.send_photo(.{ chat_id: .Some(.Id(42)), photo: .FileId("abc") })?
+        assert body_of(sent(1)) == r#"{"chat_id":42,"photo":"abc"}"#
+    }
+}
+
+test "an update keeps its kind, and one we can't read doesn't hide the rest" {
+    let src = r#"[
+        {"update_id":1,"message":{"message_id":2,"date":3,"chat":{"id":4,"type":"group"},"reply_to_message":{"message_id":1,"date":2,"chat":{"id":4,"type":"group"},"text":"first"}}},
+        {"update_id":2,"brand_new":{"a":[1]}},
+        {"update_id":3,"message":{"message_id":"not a number"}},
+        {"update_id":4,"callback_query":{"id":"9","from":{"id":5,"is_bot":false,"first_name":"Ann"},"chat_instance":"x","message":{"chat":{"id":4,"type":"group"},"message_id":8,"date":0}}},
+        {"my_chat_member":{"chat":{"id":4,"type":"group"},"from":{"id":5,"is_bot":false,"first_name":"Ann"},"date":1,"old_chat_member":{"status":"member","user":{"id":5,"is_bot":false,"first_name":"Ann"}},"new_chat_member":{"status":"from the future","user":{"id":5}}},"update_id":5}
+    ]"#
+    let us = std.json.decode<Vec<Update>>(src)?
+    assert us.len() == 5
+    assert us[0].kind is .Message(m) && m.reply_to_message is .Some(r) && (r.view().text.clone() ?? "") == "first"
+    assert us[1].kind is .Unknown { name: "brand_new", .. }
+    assert us[2].kind is .Unknown { name: "message", .. }
+    assert us[3].kind is .CallbackQuery(q) && q.message is .Some(.Inaccessible(_))
+    assert us[4].update_id == 5
+    assert us[4].kind is .MyChatMember(c) && c.old_chat_member is .Member(_) && c.new_chat_member is .Unknown(_)
+    assert us[1].kind.name() == "brand_new"
+    // What is written reads back the same.
+    let again = std.json.encode(us)
+    assert std.json.encode(std.json.decode<Vec<Update>>(again)?) == again
+}
+
+test "rich text is a text, a list or a style" {
+    let src = r#"["a",{"type":"bold","text":["b",{"type":"italic","text":"c"}]},{"type":"new","x":1}]"#
+    let t = std.json.decode<RichText>(src)?
+    assert t is .List(_)
+    assert std.json.encode(t) == src
+}
+
+test "a chat id is read back, also between other fields" {
+    let src = r#"{"chat_id":-100123,"message_id":1}"#
+    let p = std.json.decode<DeleteMessage>(src)?
+    assert p.chat_id == .Id(-100123)
+    assert std.json.encode(p) == src
+    assert std.json.decode<DeleteMessage>(r#"{"chat_id": "@a", "message_id": 1}"#)?.chat_id == .Username("@a")
+}
+
+test "an edit gives the message or just true" {
+    provide { http.Client.Stub(.empty()) } {
+        let bot = Bot.new(TOKEN)
+        http.ClientStubCtrl.on_post(path("editMessageText"), 200, SENT)
+        assert bot.edit_message_text(.{ text: .Some("x") })? is .Message(_)
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post(path("editMessageText"), 200, r#"{"ok":true,"result":true}"#)
+        assert bot.edit_message_text(.{ text: .Some("x") })? is .Done
+    }
+}
+
+test "inline results carry what to send" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(path("answerInlineQuery"), 200, r#"{"ok":true,"result":true}"#)
+        Bot.new(TOKEN).answer_inline_query(
+            inline_query_id: "1",
+            results: [.Article(.{ id: "a", title: "T", input_message_content: .Text(.{ message_text: "x" }) })],
+        )?
+        assert body_of(sent(0)) == r#"{"inline_query_id":"1","results":[{"type":"article","id":"a","title":"T","input_message_content":{"message_text":"x"}}]}"#
+    }
+}
+
+test "deep nesting is refused, not a crash" {
+    let deep = "{\"message_id\":1,\"date\":1,\"chat\":{\"id\":1,\"type\":\"private\"},\"reply_to_message\":"
+    for levels in [10u64, 100, 100_000] {
+        let src = ""
+        for i in 0..levels { src.push(deep) }
+        src.push("{\"message_id\":1,\"date\":1,\"chat\":{\"id\":1,\"type\":\"private\"}}")
+        for i in 0..levels { src.push("}") }
+        assert (try std.json.decode<Message>(src)).is_ok() == (levels == 10)
+    }
+    let bold = ""
+    for i in 0..100 { bold.push("{\"type\":\"bold\",\"text\":") }
+    bold.push("\"a\"")
+    for i in 0..100 { bold.push("}") }
+    assert (try std.json.decode<RichText>(bold)).is_ok()
+    let src = ""
+    for i in 0..100_000 { src.push("[") }
+    assert (try std.json.decode<RichText>(src)).is_err()
+}

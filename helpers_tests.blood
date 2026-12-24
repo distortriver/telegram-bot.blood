@@ -1,0 +1,51 @@
+namespace telegram
+
+priv fn cmd(text: str) -> str {
+    if Command.parse(text, "@My_bot") is .Some(c) { "${c.name}|${c.args}" } else { "-" }
+}
+
+test "commands" {
+    assert cmd("/start") == "start|"
+    assert cmd("/Start  a b \n") == "start|a b"
+    assert cmd("/add@my_BOT\n1") == "add|1"
+    assert cmd("/add@other_bot 1") == "-"
+    assert cmd("/@my_bot") == "-"
+    assert cmd("/") == "-"
+    assert cmd("") == "-"
+    assert cmd("hi /start") == "-"
+    assert cmd("/ё x@y") == "ё|x@y"
+}
+
+test "entities count in UTF-16" {
+    let e = MessageEntity { kind: "bold", offset: 3, length: 3 }
+    assert e.text("😀 мир!") == "мир"
+    // What Telegram never sends must not trap.
+    assert (MessageEntity { kind: "bold", offset: 90, length: 9 }).text("abc") == ""
+    assert (MessageEntity { kind: "bold", offset: -1, length: 99 }).text("abc") == "abc"
+}
+
+test "html" {
+    assert escape_html("<b a=\"1\">&amp;") == "&lt;b a=&quot;1&quot;&gt;&amp;amp;"
+}
+
+test "a reply stays in its chat and topic" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/bot1:a/sendMessage", 200, r#"{"ok":true,"result":{"message_id":5,"date":1,"chat":{"id":4,"type":"supergroup"}}}"#)
+        let m = std.json.decode<Message>(r#"{"message_id":3,"date":1,"message_thread_id":9,"is_topic_message":true,"chat":{"id":4,"type":"supergroup"}}"#)?
+        let _ = Bot.new("1:a").reply(m, "ok")?
+        let .Json(b) = http.ClientStubCtrl.requests()[0].body else { return }
+        assert b == r#"{"chat_id":4,"message_thread_id":9,"text":"ok","reply_parameters":{"message_id":3,"allow_sending_without_reply":true}}"#
+    }
+}
+
+test "download" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/bot1:a/getFile", 200, r#"{"ok":true,"result":{"file_id":"f","file_unique_id":"u","file_path":"docs/a b.pdf"}}"#)
+        http.ClientStubCtrl.on_get("/file/bot1:a/docs/a%20b.pdf", 200, "PDF")
+        assert Bot.new("1:a").download("f")? == std.bytes.of_str("PDF")
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/bot1:a/getFile", 200, r#"{"ok":true,"result":{"file_id":"f","file_unique_id":"u","file_path":"gone"}}"#)
+        http.ClientStubCtrl.on_get("/file/bot1:a/gone", 404, r#"{"ok":false,"error_code":404,"description":"Not Found"}"#)
+        assert (try Bot.new("1:a").download("f")) is .Err(.Api { code: 404, .. })
+    }
+}
