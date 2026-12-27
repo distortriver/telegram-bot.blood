@@ -196,6 +196,21 @@ test "an answer without ok is not a Telegram error" {
     }
 }
 
+test "a true-only answer must really be true" {
+    provide { http.Client.Stub(.empty()) } {
+        let bot = Bot.new(TOKEN)
+        for body in [
+            r#"{"ok":true,"result":false}"#,
+            r#"{"ok":true,"result":{}}"#,
+            r#"{"ok":true,"result":null}"#,
+        ] {
+            http.ClientStubCtrl.on_post(path("close"), 200, body)
+            assert (try bot.close()) is .Err(.Decode { .. })
+            http.ClientStubCtrl.clear_routes()
+        }
+    }
+}
+
 test "an edit gives the message or just true" {
     provide { http.Client.Stub(.empty()) } {
         let bot = Bot.new(TOKEN)

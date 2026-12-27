@@ -434,7 +434,9 @@ priv fn answer<T: std.Json>(b: Bot, r: http.ClientResponse) -> T fails { Error }
 
 /// For the methods whose only good answer is `true`.
 priv fn done(b: Bot, r: http.ClientResponse) fails { Error } {
-    let _ = result(b, r)?
+    let c = result(b, r)?
+    let value = c.as_bool() catch { e => fail .Decode { detail: e.format() } }
+    if !value { fail .Decode { detail: "expected true" } }
 }
 
 test "the boundary depends on every field and file" {
