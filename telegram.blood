@@ -418,7 +418,7 @@ priv fn result(b: Bot, r: http.ClientResponse) -> std.json.Cursor from { r } fai
 }
 
 priv fn Bot.api_error(b: Bot, c: std.json.Cursor, status: u16) -> Error fails { std.json.Bad } {
-    let more = c.get_field("parameters")?
+    let more = c.opt_field("parameters")?
     .Api {
         code: c.i64_or("error_code", status.to_i64())?,
         description: b.redact(c.opt_str("description")? ?? "no description"),

@@ -50,6 +50,14 @@ test "errors from Telegram carry what to do next" {
     }
 }
 
+test "null error parameters keep the Telegram error" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(path("getMe"), 400, r#"{"ok":false,"error_code":400,"description":"Bad Request","parameters":null}"#)
+        let e = try Bot.new(TOKEN).get_me()
+        assert e is .Err(.Api { code: 400, description: "Bad Request", retry_after: .None, migrate_to_chat_id: .None })
+    }
+}
+
 test "no error shows the token" {
     provide { http.Client.Stub(.empty()) } {
         // Nothing is registered, so the stub fails and names the URL.
