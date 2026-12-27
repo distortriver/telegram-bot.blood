@@ -11,7 +11,7 @@ pub fn Bot.reply(b: Bot, to: Message, text: str) -> Message needs { http.Client 
     b.send_message(.{
         business_connection_id: to.business_connection_id.clone(),
         chat_id: .Some(.Id(to.chat.id)),
-        message_thread_id: if to.is_topic_message ?? false { to.message_thread_id } else { .None },
+        message_thread_id: to.message_thread_id,
         direct_messages_topic_id: if to.direct_messages_topic is .Some(t) { .Some(t.topic_id) } else { .None },
         ephemeral_message_parameters: if to.ephemeral_message_id is .Some(_) && to.receiver_user is .Some(u) {
             .Some(EphemeralMessageParameters { receiver_user_id: .Some(u.id) })
