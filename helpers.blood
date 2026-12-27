@@ -7,6 +7,7 @@ pub fn Bot.reply(b: Bot, to: Message, text: str) -> Message needs { http.Client 
         business_connection_id: to.business_connection_id.clone(),
         chat_id: .Some(.Id(to.chat.id)),
         message_thread_id: if to.is_topic_message ?? false { to.message_thread_id } else { .None },
+        direct_messages_topic_id: if to.direct_messages_topic is .Some(t) { .Some(t.topic_id) } else { .None },
         text: text.clone(),
         reply_parameters: .Some(Boxed.new(.{ message_id: .Some(to.message_id), allow_sending_without_reply: .Some(true) })),
     })?

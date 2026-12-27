@@ -38,6 +38,16 @@ test "a reply stays in its chat and topic" {
     }
 }
 
+test "a reply stays in a direct messages topic" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/bot1:a/sendMessage", 200, r#"{"ok":true,"result":{"message_id":5,"date":1,"chat":{"id":4,"type":"supergroup"}}}"#)
+        let m = std.json.decode<Message>(r#"{"message_id":3,"date":1,"direct_messages_topic":{"topic_id":77},"chat":{"id":4,"type":"supergroup"}}"#)?
+        let _ = Bot.new("1:a").reply(m, "ok")?
+        let .Json(b) = http.ClientStubCtrl.requests()[0].body else { return }
+        assert b == r#"{"chat_id":4,"direct_messages_topic_id":77,"text":"ok","reply_parameters":{"message_id":3,"allow_sending_without_reply":true}}"#
+    }
+}
+
 test "download" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_post("/bot1:a/getFile", 200, r#"{"ok":true,"result":{"file_id":"f","file_unique_id":"u","file_path":"docs/a b.pdf"}}"#)
