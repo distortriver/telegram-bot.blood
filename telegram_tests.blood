@@ -138,6 +138,15 @@ test "an update keeps its kind, and one we can't read doesn't hide the rest" {
     assert std.json.encode(std.json.decode<Vec<Update>>(again)?) == again
 }
 
+test "an update reads escaped field names like plain ones" {
+    let u = std.json.decode<Update>(r#"{"update_id":7,"\u006dessage":{"message_id":2,"date":3,"chat":{"id":4,"type":"private"}}}"#)?
+    assert u.update_id == 7
+    assert u.kind is .Message(_)
+    let x = std.json.decode<Update>(r#"{"update_id":8,"\u0062rand_new":{"a":1}}"#)?
+    assert x.kind is .Unknown { name: "brand_new", .. }
+    assert std.json.encode(x) == r#"{"update_id":8,"brand_new":{"a":1}}"#
+}
+
 test "rich text is a text, a list or a style" {
     let src = r#"["a",{"type":"bold","text":["b",{"type":"italic","text":"c"}]},{"type":"new","x":1}]"#
     let t = std.json.decode<RichText>(src)?

@@ -243,7 +243,7 @@ impl std.Json for Update {
         let id = c.field("update_id")?.as_i64()?
         let kind: Option<UpdateKind> = .None
         while c.next_field()? is .Some(f) {
-            let name = std.text.from_utf8_slice(f.key_raw) ?? ""
+            let name = std.json.key_str(f.key_raw)?
             if name == "update_id" { continue }
             // One update in a shape we don't know must not hide the ones after it.
             kind = .Some(update_kind(name, f.value) catch {
