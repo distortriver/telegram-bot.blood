@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/distortriver/telegram-bot.blood/actions/workflows/ci.yml/badge.svg)](https://github.com/distortriver/telegram-bot.blood/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/tag/distortriver/telegram-bot.blood?label=release&color=dc1f3a)](https://github.com/distortriver/telegram-bot.blood/releases)
-[![Blood 0.0.22](https://img.shields.io/badge/Blood-0.0.22-dc1f3a)](https://blood-lang.org)
+[![Blood 0.0.25](https://img.shields.io/badge/Blood-0.0.25-dc1f3a)](https://blood-lang.org)
 [![Bot API 10.5](https://img.shields.io/badge/Bot%20API-10.5-26a5e4)](https://core.telegram.org/bots/api)
 [![license](https://img.shields.io/github/license/distortriver/telegram-bot.blood?color=dc1f3a)](LICENSE)
 
@@ -20,7 +20,7 @@ Write [Telegram](https://core.telegram.org/bots/api) bots in [Blood](https://blo
 
 ## Install
 
-You need Blood 0.0.22. In a new project (`blood new mybot`), replace `package.blood` with this. It says where the library is and what it may use, such as the network:
+You need Blood 0.0.25. In a new project (`blood new mybot`), replace `package.blood` with this. It says where the library is and what it may use, such as the network:
 
 ```blood
 Package {
