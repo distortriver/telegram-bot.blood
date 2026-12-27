@@ -59,3 +59,9 @@ test "a webhook call needs the secret" {
     assert (try Update.from_webhook(body, .None, "")) is .Err(.WrongSecret)
     assert (try Update.from_webhook(std.bytes.of_str("[]"), .Some("s3"), "s3")) is .Err(.Malformed { .. })
 }
+
+test "a webhook needs exactly one update kind" {
+    assert (try Update.from_webhook(std.bytes.of_str(r#"{"update_id":1}"#), .Some("s3"), "s3")) is .Err(.Malformed { .. })
+    let two = r#"{"update_id":1,"poll":{"id":"1"},"message":{"message_id":1,"date":1,"chat":{"id":1,"type":"private"}}}"#
+    assert (try Update.from_webhook(std.bytes.of_str(two), .Some("s3"), "s3")) is .Err(.Malformed { .. })
+}

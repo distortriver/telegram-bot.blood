@@ -245,16 +245,23 @@ impl std.Json for Update {
         let len = c.raw()?.len
         let id = c.field("update_id")?.as_i64()?
         let kind: Option<UpdateKind> = .None
+        let count: u64 = 0
         while c.next_field()? is .Some(f) {
             let name = std.json.key_str(f.key_raw)?
             if name == "update_id" { continue }
+            count += 1
             // One update in a shape we don't know must not hide the ones after it.
             kind = .Some(update_kind(name, f.value) catch {
                 std.json.Bad { .. } => .Unknown { name, value: f.value.decode<std.json.Value>()? },
             })
         }
         at = std.json.skip_ws(bytes, at) + len
-        Update { update_id: id, kind: kind ?? .Unknown { name: "", value: .Null } }
+        if count == 0 { fail missing("an update kind") }
+        if count > 1 { fail std.json.Bad { at: 0, expected: "one update kind", found: .Other } }
+        match kind {
+            .Some(kind) => Update { update_id: id, kind },
+            .None => fail missing("an update kind"),
+        }
     }
     fn absent() -> Self fails { std.json.Bad } { fail missing("Update") }
 }
