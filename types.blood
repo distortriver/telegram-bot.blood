@@ -4282,6 +4282,17 @@ pub struct PreparedKeyboardButton {
     pub id: str,
 }
 
+/// Describes why a request was unsuccessful.
+@derive(std.Json)
+pub struct ResponseParameters {
+    /// Optional. The group has been migrated to a supergroup with the specified identifier. This number may have more than 32 significant bits and some programming languages may have difficulty/silent defects in interpreting it. But it has at most 52 significant bits, so a signed 64-bit integer or double-precision float type are safe for storing this identifier.
+    @std.Json(omit_empty)
+    pub migrate_to_chat_id: Option<i64> = .None,
+    /// Optional. In case of exceeding flood control, the number of seconds left to wait before the request can be repeated
+    @std.Json(omit_empty)
+    pub retry_after: Option<i64> = .None,
+}
+
 /// Represents an animation file (GIF or H.264/MPEG-4 AVC video without sound) to be sent.
 @derive(std.Json)
 pub struct InputMediaAnimation {

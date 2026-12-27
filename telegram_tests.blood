@@ -251,3 +251,10 @@ test "deep nesting is refused, not a crash" {
     for i in 0..100_000 { src.push("[") }
     assert (try std.json.decode<RichText>(src)).is_err()
 }
+
+test "response parameters are available" {
+    let p = std.json.decode<ResponseParameters>(r#"{"migrate_to_chat_id":-100,"retry_after":9}"#)?
+    assert p.migrate_to_chat_id == .Some(-100)
+    assert p.retry_after == .Some(9)
+    assert std.json.encode(p) == r#"{"migrate_to_chat_id":-100,"retry_after":9}"#
+}
