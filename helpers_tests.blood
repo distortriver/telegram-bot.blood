@@ -26,6 +26,7 @@ test "entities count in UTF-16" {
 
 test "html" {
     assert escape_html("<b a=\"1\">&amp;") == "&lt;b a=&quot;1&quot;&gt;&amp;amp;"
+    assert escape_html("'") == "&#39;"
 }
 
 test "a reply stays in its chat and topic" {

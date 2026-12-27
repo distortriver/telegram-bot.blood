@@ -86,5 +86,5 @@ pub fn MessageEntity.text(e: MessageEntity, text: str) -> str {
 /// `text` for a message with `parse_mode: .Some("HTML")`, so that what is in it shows as it is.
 /// Use it for everything that comes from a user, also inside a quoted attribute.
 pub fn escape_html(text: str) -> str {
-    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&#39;")
 }
