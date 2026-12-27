@@ -162,6 +162,21 @@ test "a chat id is read back, also between other fields" {
     assert std.json.decode<DeleteMessage>(r#"{"chat_id": "@a", "message_id": 1}"#)?.chat_id == .Username("@a")
 }
 
+test "a success answer must be complete JSON" {
+    provide { http.Client.Stub(.empty()) } {
+        let bot = Bot.new(TOKEN)
+        for body in [
+            r#"{"ok":true,"result":true}GARBAGE"#,
+            r#"{"ok":true,"result":true"#,
+            r#"{"ok":true,"result":true,"x":}"#,
+        ] {
+            http.ClientStubCtrl.on_post(path("close"), 200, body)
+            assert (try bot.close()) is .Err(.Decode { .. })
+            http.ClientStubCtrl.clear_routes()
+        }
+    }
+}
+
 test "an edit gives the message or just true" {
     provide { http.Client.Stub(.empty()) } {
         let bot = Bot.new(TOKEN)

@@ -381,9 +381,24 @@ priv fn put_fields(json: str, mut form: Form) fails { std.json.Bad } {
     }
 }
 
+/// Checks the whole answer, not only the fields read from it.
+priv fn validate_json(body: [u8]) fails { std.json.Bad } {
+    let c = std.json.Cursor.new(body)
+    while c.next_field()? is .Some(_) {}
+    if !c.at_end() {
+        fail std.json.Bad { at: c.offset(), expected: "end of JSON", found: .Other }
+    }
+}
+
 /// The `result` in an answer, or the error it holds.
 priv fn result(b: Bot, r: http.ClientResponse) -> std.json.Cursor from { r } fails { Error } {
     let c = std.json.Cursor.new(r.body)
+    validate_json(r.body) catch {
+        e => {
+            if r.status != 200 { fail .Api { code: r.status.to_i64(), description: "HTTP ${r.status}", retry_after: .None, migrate_to_chat_id: .None } }
+            fail .Decode { detail: e.format() }
+        },
+    }
     let ok = c.bool_or("ok", false) catch {
         e => {
             // A proxy or a gateway answered, not Telegram.
