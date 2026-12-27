@@ -10,6 +10,8 @@ test "commands" {
     assert cmd("/add@my_BOT\n1") == "add|1"
     assert cmd("/add@other_bot 1") == "-"
     assert cmd("/@my_bot") == "-"
+    assert Command.parse("/start@", "") is .None
+    assert Command.parse("/start@", "@") is .None
     assert cmd("/") == "-"
     assert cmd("") == "-"
     assert cmd("hi /start") == "-"

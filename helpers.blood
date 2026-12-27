@@ -67,8 +67,10 @@ pub fn Command.parse(text: str, username: str) -> Option<Command> {
     let at = text[1..end].find("@") ?? end - 1
     if at == 0 { return .None }
     if at < end - 1 {
+        let named = text[at + 2..end]
+        if named.is_empty() { return .None }
         let me = if username.starts_with("@") { username[1..username.len()] } else { username[0..username.len()] }
-        if !std.text.eq_ignore_ascii_case(text[at + 2..end], me) { return .None }
+        if !std.text.eq_ignore_ascii_case(named, me) { return .None }
     }
     .Some(Command { name: std.text.lower(text[1..at + 1]), args: text[end..text.len()].trim() })
 }
