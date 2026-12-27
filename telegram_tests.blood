@@ -177,6 +177,17 @@ test "a success answer must be complete JSON" {
     }
 }
 
+test "an answer without ok is not a Telegram error" {
+    provide { http.Client.Stub(.empty()) } {
+        let bot = Bot.new(TOKEN)
+        http.ClientStubCtrl.on_post(path("close"), 200, r#"{"result":true}"#)
+        assert (try bot.close()) is .Err(.Decode { .. })
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post(path("close"), 502, r#"{"error":"bad gateway"}"#)
+        assert (try bot.close()) is .Err(.Api { code: 502, .. })
+    }
+}
+
 test "an edit gives the message or just true" {
     provide { http.Client.Stub(.empty()) } {
         let bot = Bot.new(TOKEN)

@@ -399,11 +399,18 @@ priv fn result(b: Bot, r: http.ClientResponse) -> std.json.Cursor from { r } fai
             fail .Decode { detail: e.format() }
         },
     }
-    let ok = c.bool_or("ok", false) catch {
+    let ok = c.opt_bool("ok") catch {
         e => {
             // A proxy or a gateway answered, not Telegram.
             if r.status != 200 { fail .Api { code: r.status.to_i64(), description: "HTTP ${r.status}", retry_after: .None, migrate_to_chat_id: .None } }
             fail .Decode { detail: e.format() }
+        },
+    }
+    let ok = match ok {
+        .Some(v) => v,
+        .None => {
+            if r.status != 200 { fail .Api { code: r.status.to_i64(), description: "HTTP ${r.status}", retry_after: .None, migrate_to_chat_id: .None } }
+            fail .Decode { detail: "the answer has no ok field" }
         },
     }
     if !ok { fail b.api_error(c, r.status) catch { e => .Decode { detail: e.format() } } }
