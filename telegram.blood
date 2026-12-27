@@ -17,7 +17,10 @@ pub struct Bot {
 /// a test.
 pub fn Bot.new(token: str, base_url: str = "https://api.telegram.org") -> Bot {
     let url = base_url.trim()
-    Bot { token: token.trim(), base_url: if url.ends_with("/") { url[0..url.len() - 1].clone() } else { url } }
+    let end = url.len()
+    let cut = end
+    while cut > 0 && url.byte(cut - 1) == '/' { cut -= 1 }
+    Bot { token: token.trim(), base_url: if cut < end { url[0..cut].clone() } else { url } }
 }
 
 /// Why a call failed. No text in it ever holds the bot's token.

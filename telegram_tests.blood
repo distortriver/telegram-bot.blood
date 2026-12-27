@@ -39,6 +39,14 @@ test "buttons and a public channel" {
     }
 }
 
+test "a base url with several trailing slashes is joined cleanly" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post(path("close"), 200, r#"{"ok":true,"result":true}"#)
+        let _ = Bot.new(" $TOKEN\n", " https://api.telegram.org/// ").close()?
+        assert http.ClientStubCtrl.requests()[0].url == "https://api.telegram.org/bot$TOKEN/close"
+    }
+}
+
 test "errors from Telegram carry what to do next" {
     provide { http.Client.Stub(.empty()) } {
         http.ClientStubCtrl.on_post(path("getMe"), 429, r#"{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 9","parameters":{"retry_after":9}}"#)
