@@ -32,7 +32,7 @@ UNION_DOCS = {
     "InputRichMedia": "The media of an [[InputRichMessageMedia]].",
 }
 # Written by hand in telegram.blood, or below.
-HANDMADE = {"InputFile", "Update", "ResponseParameters", "MaybeInaccessibleMessage", "RichText"}
+HANDMADE = {"InputFile", "Update", "MaybeInaccessibleMessage", "RichText"}
 HAND_SIZES = {"InputFile": 64, "ChatId": 32, "MaybeInaccessibleMessage": 32, "Value": 48}
 
 

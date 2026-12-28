@@ -17,7 +17,10 @@ pub struct Bot {
 /// a test.
 pub fn Bot.new(token: str, base_url: str = "https://api.telegram.org") -> Bot {
     let url = base_url.trim()
-    Bot { token: token.trim(), base_url: if url.ends_with("/") { url[0..url.len() - 1].clone() } else { url } }
+    let end = url.len()
+    let cut = end
+    while cut > 0 && url.byte(cut - 1) == '/' { cut -= 1 }
+    Bot { token: token.trim(), base_url: if cut < end { url[0..cut].clone() } else { url } }
 }
 
 /// Why a call failed. No text in it ever holds the bot's token.
@@ -243,7 +246,7 @@ impl std.Json for Update {
         let id = c.field("update_id")?.as_i64()?
         let kind: Option<UpdateKind> = .None
         while c.next_field()? is .Some(f) {
-            let name = std.text.from_utf8_slice(f.key_raw) ?? ""
+            let name = std.json.key_str(f.key_raw)?
             if name == "update_id" { continue }
             // One update in a shape we don't know must not hide the ones after it.
             kind = .Some(update_kind(name, f.value) catch {
@@ -254,6 +257,19 @@ impl std.Json for Update {
         Update { update_id: id, kind: kind ?? .Unknown { name: "", value: .Null } }
     }
     fn absent() -> Self fails { std.json.Bad } { fail missing("Update") }
+}
+
+/// How many update kinds the object in `bytes` carries besides `update_id`.
+priv fn update_kind_count(bytes: [u8]) -> u64 fails { std.json.Bad } {
+    let c = std.json.Cursor.new(bytes)
+    let _ = c.raw()?
+    let _ = c.field("update_id")?.as_i64()?
+    let count: u64 = 0
+    while c.next_field()? is .Some(f) {
+        let name = std.json.key_str(f.key_raw)?
+        if name != "update_id" { count += 1 }
+    }
+    count
 }
 
 // A built-in type can't be named before a dot, so these stand in for `str.to_json` and the like.
@@ -381,14 +397,40 @@ priv fn put_fields(json: str, mut form: Form) fails { std.json.Bad } {
     }
 }
 
+/// Checks the whole answer, not only the fields read from it.
+priv fn validate_json(body: [u8]) fails { std.json.Bad } {
+    let c = std.json.Cursor.new(body)
+    while c.next_field()? is .Some(_) {}
+    if !c.at_end() {
+        fail std.json.Bad { at: c.offset(), expected: "end of JSON", found: .Other }
+    }
+}
+
 /// The `result` in an answer, or the error it holds.
 priv fn result(b: Bot, r: http.ClientResponse) -> std.json.Cursor from { r } fails { Error } {
     let c = std.json.Cursor.new(r.body)
-    let ok = c.bool_or("ok", false) catch {
+    validate_json(r.body) catch {
+        e => {
+            if r.status != 200 { fail .Api { code: r.status.to_i64(), description: "HTTP ${r.status}", retry_after: .None, migrate_to_chat_id: .None } }
+            fail .Decode { detail: e.format() }
+        },
+    }
+    let ok = c.opt_bool("ok") catch {
         e => {
             // A proxy or a gateway answered, not Telegram.
             if r.status != 200 { fail .Api { code: r.status.to_i64(), description: "HTTP ${r.status}", retry_after: .None, migrate_to_chat_id: .None } }
             fail .Decode { detail: e.format() }
+        },
+    }
+    let ok = match ok {
+        .Some(v) => v,
+        .None => {
+            if r.status != 200 {
+                fail b.api_error(c, r.status) catch {
+                    std.json.Bad { .. } => .Api { code: r.status.to_i64(), description: "HTTP ${r.status}", retry_after: .None, migrate_to_chat_id: .None }
+                }
+            }
+            fail .Decode { detail: "the answer has no ok field" }
         },
     }
     if !ok { fail b.api_error(c, r.status) catch { e => .Decode { detail: e.format() } } }
@@ -396,10 +438,11 @@ priv fn result(b: Bot, r: http.ClientResponse) -> std.json.Cursor from { r } fai
 }
 
 priv fn Bot.api_error(b: Bot, c: std.json.Cursor, status: u16) -> Error fails { std.json.Bad } {
-    let more = c.get_field("parameters")?
+    let more = c.opt_field("parameters")?
+    let fallback = if status == 200 { "no description" } else { "HTTP ${status}" }
     .Api {
         code: c.i64_or("error_code", status.to_i64())?,
-        description: b.redact(c.opt_str("description")? ?? "no description"),
+        description: b.redact(c.opt_str("description")? ?? fallback),
         retry_after: if more is .Some(p) { p.opt_i64("retry_after")? } else { .None },
         migrate_to_chat_id: if more is .Some(p) { p.opt_i64("migrate_to_chat_id")? } else { .None },
     }
@@ -412,7 +455,9 @@ priv fn answer<T: std.Json>(b: Bot, r: http.ClientResponse) -> T fails { Error }
 
 /// For the methods whose only good answer is `true`.
 priv fn done(b: Bot, r: http.ClientResponse) fails { Error } {
-    let _ = result(b, r)?
+    let c = result(b, r)?
+    let value = c.as_bool() catch { e => fail .Decode { detail: e.format() } }
+    if !value { fail .Decode { detail: "expected true" } }
 }
 
 test "the boundary depends on every field and file" {

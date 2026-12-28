@@ -10,6 +10,8 @@ test "commands" {
     assert cmd("/add@my_BOT\n1") == "add|1"
     assert cmd("/add@other_bot 1") == "-"
     assert cmd("/@my_bot") == "-"
+    assert Command.parse("/start@", "") is .None
+    assert Command.parse("/start@", "@") is .None
     assert cmd("/") == "-"
     assert cmd("") == "-"
     assert cmd("hi /start") == "-"
@@ -26,6 +28,7 @@ test "entities count in UTF-16" {
 
 test "html" {
     assert escape_html("<b a=\"1\">&amp;") == "&lt;b a=&quot;1&quot;&gt;&amp;amp;"
+    assert escape_html("'") == "&#39;"
 }
 
 test "a reply stays in its chat and topic" {
@@ -35,6 +38,36 @@ test "a reply stays in its chat and topic" {
         let _ = Bot.new("1:a").reply(m, "ok")?
         let .Json(b) = http.ClientStubCtrl.requests()[0].body else { return }
         assert b == r#"{"chat_id":4,"message_thread_id":9,"text":"ok","reply_parameters":{"message_id":3,"allow_sending_without_reply":true}}"#
+    }
+}
+
+test "a reply stays in a direct messages topic" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/bot1:a/sendMessage", 200, r#"{"ok":true,"result":{"message_id":5,"date":1,"chat":{"id":4,"type":"supergroup"}}}"#)
+        let m = std.json.decode<Message>(r#"{"message_id":3,"date":1,"direct_messages_topic":{"topic_id":77},"chat":{"id":4,"type":"supergroup"}}"#)?
+        let _ = Bot.new("1:a").reply(m, "ok")?
+        let .Json(b) = http.ClientStubCtrl.requests()[0].body else { return }
+        assert b == r#"{"chat_id":4,"direct_messages_topic_id":77,"text":"ok","reply_parameters":{"message_id":3,"allow_sending_without_reply":true}}"#
+    }
+}
+
+test "a reply to an ephemeral message is ephemeral too" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/bot1:a/sendMessage", 200, r#"{"ok":true,"result":{"message_id":5,"date":1,"chat":{"id":4,"type":"private"}}}"#)
+        let m = std.json.decode<Message>(r#"{"message_id":0,"date":1,"chat":{"id":4,"type":"private"},"from":{"id":5,"is_bot":false,"first_name":"A"},"receiver_user":{"id":6,"is_bot":true,"first_name":"Bot"},"ephemeral_message_id":9}"#)?
+        let _ = Bot.new("1:a").reply(m, "ok")?
+        let .Json(b) = http.ClientStubCtrl.requests()[0].body else { return }
+        assert b == r#"{"chat_id":4,"ephemeral_message_parameters":{"receiver_user_id":5},"text":"ok","reply_parameters":{"ephemeral_message_id":9,"allow_sending_without_reply":false}}"#
+    }
+}
+
+test "a reply doesn't send a reply thread as a topic" {
+    provide { http.Client.Stub(.empty()) } {
+        http.ClientStubCtrl.on_post("/bot1:a/sendMessage", 200, r#"{"ok":true,"result":{"message_id":5,"date":1,"chat":{"id":4,"type":"supergroup"}}}"#)
+        let m = std.json.decode<Message>(r#"{"message_id":3,"date":1,"message_thread_id":9,"chat":{"id":4,"type":"supergroup"}}"#)?
+        let _ = Bot.new("1:a").reply(m, "ok")?
+        let .Json(b) = http.ClientStubCtrl.requests()[0].body else { return }
+        assert b == r#"{"chat_id":4,"text":"ok","reply_parameters":{"message_id":3,"allow_sending_without_reply":true}}"#
     }
 }
 
