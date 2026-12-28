@@ -425,7 +425,11 @@ priv fn result(b: Bot, r: http.ClientResponse) -> std.json.Cursor from { r } fai
     let ok = match ok {
         .Some(v) => v,
         .None => {
-            if r.status != 200 { fail .Api { code: r.status.to_i64(), description: "HTTP ${r.status}", retry_after: .None, migrate_to_chat_id: .None } }
+            if r.status != 200 {
+                fail b.api_error(c, r.status) catch {
+                    std.json.Bad { .. } => .Api { code: r.status.to_i64(), description: "HTTP ${r.status}", retry_after: .None, migrate_to_chat_id: .None }
+                }
+            }
             fail .Decode { detail: "the answer has no ok field" }
         },
     }
@@ -435,9 +439,10 @@ priv fn result(b: Bot, r: http.ClientResponse) -> std.json.Cursor from { r } fai
 
 priv fn Bot.api_error(b: Bot, c: std.json.Cursor, status: u16) -> Error fails { std.json.Bad } {
     let more = c.opt_field("parameters")?
+    let fallback = if status == 200 { "no description" } else { "HTTP ${status}" }
     .Api {
         code: c.i64_or("error_code", status.to_i64())?,
-        description: b.redact(c.opt_str("description")? ?? "no description"),
+        description: b.redact(c.opt_str("description")? ?? fallback),
         retry_after: if more is .Some(p) { p.opt_i64("retry_after")? } else { .None },
         migrate_to_chat_id: if more is .Some(p) { p.opt_i64("migrate_to_chat_id")? } else { .None },
     }

@@ -66,6 +66,17 @@ test "null error parameters keep the Telegram error" {
     }
 }
 
+test "a non-200 answer without ok keeps its details" {
+    provide { http.Client.Stub(.empty()) } {
+        let bot = Bot.new(TOKEN)
+        http.ClientStubCtrl.on_post(path("getMe"), 429, r#"{"error_code":429,"description":"Too Many Requests","parameters":{"retry_after":9}}"#)
+        assert (try bot.get_me()) is .Err(.Api { code: 429, description: "Too Many Requests", retry_after: .Some(9), migrate_to_chat_id: .None })
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post(path("getMe"), 502, r#"{"error":"bad gateway"}"#)
+        assert (try bot.get_me()) is .Err(.Api { code: 502, description: "HTTP 502", retry_after: .None, migrate_to_chat_id: .None })
+    }
+}
+
 test "no error shows the token" {
     provide { http.Client.Stub(.empty()) } {
         // Nothing is registered, so the stub fails and names the URL.
