@@ -20,6 +20,18 @@ test "a poller confirms what it gave before" {
     }
 }
 
+test "a poller gets past an update without a kind" {
+    provide { http.Client.Stub(.empty()), std.sys.Clock.Test, std.Log.Null } {
+        http.ClientStubCtrl.on_post(UPDATES, 200, r#"{"ok":true,"result":[{"update_id":10},{"update_id":11,"x":1}]}"#)
+        let p = Bot.new("1:a").poller()
+        let us = p.next()?
+        assert us.len() == 2
+        assert us[0].kind is .Unknown { name: "", value: .Null }
+        let _ = p.next()?
+        assert body(1) == r#"{"offset":12,"timeout":50}"#
+    }
+}
+
 test "a poller waits out a fault and gives up on a wrong token" {
     provide { http.Client.Stub(.empty()), std.sys.Clock.Test, std.Log.Null, Flaky } {
         let p = Bot.new("1:a").poller()

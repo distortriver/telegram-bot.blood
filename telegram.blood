@@ -245,25 +245,31 @@ impl std.Json for Update {
         let len = c.raw()?.len
         let id = c.field("update_id")?.as_i64()?
         let kind: Option<UpdateKind> = .None
-        let count: u64 = 0
         while c.next_field()? is .Some(f) {
             let name = std.json.key_str(f.key_raw)?
             if name == "update_id" { continue }
-            count += 1
             // One update in a shape we don't know must not hide the ones after it.
             kind = .Some(update_kind(name, f.value) catch {
                 std.json.Bad { .. } => .Unknown { name, value: f.value.decode<std.json.Value>()? },
             })
         }
         at = std.json.skip_ws(bytes, at) + len
-        if count == 0 { fail missing("an update kind") }
-        if count > 1 { fail std.json.Bad { at: 0, expected: "one update kind", found: .Other } }
-        match kind {
-            .Some(kind) => Update { update_id: id, kind },
-            .None => fail missing("an update kind"),
-        }
+        Update { update_id: id, kind: kind ?? .Unknown { name: "", value: .Null } }
     }
     fn absent() -> Self fails { std.json.Bad } { fail missing("Update") }
+}
+
+/// How many update kinds the object in `bytes` carries besides `update_id`.
+priv fn update_kind_count(bytes: [u8]) -> u64 fails { std.json.Bad } {
+    let c = std.json.Cursor.new(bytes)
+    let _ = c.raw()?
+    let _ = c.field("update_id")?.as_i64()?
+    let count: u64 = 0
+    while c.next_field()? is .Some(f) {
+        let name = std.json.key_str(f.key_raw)?
+        if name != "update_id" { count += 1 }
+    }
+    count
 }
 
 // A built-in type can't be named before a dot, so these stand in for `str.to_json` and the like.

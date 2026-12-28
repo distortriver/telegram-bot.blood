@@ -100,5 +100,9 @@ pub enum WebhookError {
 pub fn Update.from_webhook(body: [u8], header: Option<str>, secret: str) -> Update fails { WebhookError } {
     let given = header.clone() ?? ""
     if secret.is_empty() || !std.crypto.ct_eq(given, secret) { fail .WrongSecret }
-    std.json.decode_bytes<Update>(body) catch { e => fail .Malformed { detail: e.format() } }
+    let update = std.json.decode_bytes<Update>(body) catch { e => fail .Malformed { detail: e.format() } }
+    let kinds = update_kind_count(body) catch { e => fail .Malformed { detail: e.format() } }
+    if kinds == 0 { fail .Malformed { detail: "the update has no kind" } }
+    if kinds > 1 { fail .Malformed { detail: "the update has more than one kind" } }
+    update
 }
