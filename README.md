@@ -5,6 +5,7 @@
 [![Blood 0.0.25](https://img.shields.io/badge/Blood-0.0.25-dc1f3a)](https://blood-lang.org)
 [![Bot API 10.5](https://img.shields.io/badge/Bot%20API-10.5-26a5e4)](https://core.telegram.org/bots/api)
 [![license](https://img.shields.io/github/license/distortriver/telegram-bot.blood?color=dc1f3a)](LICENSE)
+[![BloodPkg](https://bloodpkg.org/badge/distortriver/telegram-bot.blood.svg)](https://bloodpkg.org/pkg/distortriver/telegram-bot.blood/)
 
 Write [Telegram](https://core.telegram.org/bots/api) bots in [Blood](https://blood-lang.org).
 
