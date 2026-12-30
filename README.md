@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/distortriver/telegram-bot.blood/actions/workflows/ci.yml/badge.svg)](https://github.com/distortriver/telegram-bot.blood/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/tag/distortriver/telegram-bot.blood?label=release&color=dc1f3a)](https://github.com/distortriver/telegram-bot.blood/releases)
-[![Blood 0.0.25](https://img.shields.io/badge/Blood-0.0.25-dc1f3a)](https://blood-lang.org)
+[![Blood 0.0.27](https://img.shields.io/badge/Blood-0.0.27-dc1f3a)](https://blood-lang.org)
 [![Bot API 10.5](https://img.shields.io/badge/Bot%20API-10.5-26a5e4)](https://core.telegram.org/bots/api)
 [![license](https://img.shields.io/github/license/distortriver/telegram-bot.blood?color=dc1f3a)](LICENSE)
 
@@ -20,7 +20,7 @@ Write [Telegram](https://core.telegram.org/bots/api) bots in [Blood](https://blo
 
 ## Install
 
-You need Blood 0.0.25. In a new project (`blood new mybot`), replace `package.blood` with this. It says where the library is and what it may use, such as the network:
+You need Blood 0.0.27. In a new project (`blood new mybot`), replace `package.blood` with this. It says where the library is and what it may use, such as the network:
 
 ```blood
 Package {
@@ -32,17 +32,17 @@ Package {
             source: .Git { url: "https://github.com/distortriver/telegram-bot.blood", tag: "v0.1.0" }
             caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
         }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
     ]
     grants: [
-        Grant { via: ["telegram", "http"], caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
-        Grant { via: ["telegram", "http", "schedule"], caps: [.Clock] }
-        Grant { via: ["telegram", "http", "tls"], caps: [.Fs] }
-        Grant { via: ["telegram", "http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }
 ```
 
-In a project you already have, put those `grants` in your `package.blood`, or in `workspace.blood` if there is one, and run:
+In a project you already have, put the `http` and `tls` lines in the `deps` of your `package.blood`. Put those `grants` there too, or in `workspace.blood` if there is one, and run:
 
 ```sh
 blood pkg add github:distortriver/telegram-bot.blood@v0.1.0 --name telegram --caps=.Clock,.Fs,.Net,.Process,.Random,.Scheduler
@@ -56,7 +56,7 @@ Put this in `main.blood`:
 namespace mybot
 
 pub fn main() -> u8 {
-    provide { http.Client.Host, std.Log.Null } {
+    provide { tls.Unaudited, http.Client.Host, std.Log.Null } {
         let bot = telegram.Bot.new(std.sys.Env.var("TELEGRAM_BOT_TOKEN") ?? "")
         try {
             let updates = bot.poller()
@@ -159,7 +159,7 @@ test "greets" {
 `telegram.Bot.new(token, "http://localhost:8081")`. `http.Client.Host` refuses plain HTTP and local addresses, so provide the client yourself:
 
 ```blood
-provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } { .. }
+provide { tls.Unaudited, std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } { .. }
 ```
 
 ## Moving to a newer Bot API

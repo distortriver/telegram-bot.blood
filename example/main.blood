@@ -4,7 +4,7 @@
 namespace echo_bot
 
 pub fn main() -> u8 {
-    provide { http.Client.Host, StderrLog } {
+    provide { tls.Unaudited, http.Client.Host, StderrLog } {
         let token = std.sys.Env.var("TELEGRAM_BOT_TOKEN") ?? ""
         if token.is_empty() {
             std.sys.Stdio.eprintln("Set TELEGRAM_BOT_TOKEN to the token BotFather gave you.")
